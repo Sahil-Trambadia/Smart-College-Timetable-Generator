@@ -1,0 +1,30 @@
+# Maven build output
+/target/
+
+# Local database configuration and secrets
+/config/db.properties
+.env
+.env.*
+!.env.example
+
+# Java and JVM output
+*.class
+hs_err_pid*
+replay_pid*
+
+# Logs
+*.log
+/logs/
+
+# IDE files
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini

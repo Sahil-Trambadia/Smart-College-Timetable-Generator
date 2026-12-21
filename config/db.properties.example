@@ -1,0 +1,6 @@
+# Copy this file to config/db.properties and put YOUR PostgreSQL password below.
+# (config/db.properties is the only place the password is stored; it is not part of the source code.)
+db.url=jdbc:postgresql://localhost:5432/smart_timetable
+db.user=postgres
+db.password=CHANGE_ME
+institution.name=Smart College of Engineering
