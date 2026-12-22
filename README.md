@@ -77,7 +77,6 @@ The application creates the `smart_timetable_app` schema and its tables on start
 
 1. `01_create_schema.sql` creates the application schema.
 2. `02_create_tables.sql` creates the tables.
-3. `03_sample_data.sql` optionally adds demo records. Run this only if you want sample data.
 
 In pgAdmin, select the `smart_timetable` database, open **Tools → Query Tool**, then open and run the scripts in order. The first two scripts are safe to run when the app has already created the schema and tables. The sample-data script inserts demo records and should be skipped for an empty production setup.
 
