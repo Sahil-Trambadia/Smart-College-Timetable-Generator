@@ -55,6 +55,7 @@ final class TimetableSolver {
     private static final double SAME_SUBJECT_DAY_COST = 30;
     private static final double LAB_DAY_THEORY_COST = 30;
     private static final double LATE_START_COST = 10;
+    private static final double MATCHING_LAB_PROFESSOR_COST = 3500;
 
     private final SolverModel m;
     private final boolean ext;
@@ -610,6 +611,12 @@ final class TimetableSolver {
     private double fullCost() {
         double c = 0;
         for (Unit u : m.units) c += u.costOf(unitProf[u.id]);                       // preferences x seniority
+        for (Unit u : m.units) {                                                    // same professor for theory + lab
+            if (!u.lab || u.manual || u.linkedTheoryUnit < 0) continue;
+            int theoryProfessor = unitProf[u.linkedTheoryUnit];
+            if (theoryProfessor >= 0 && unitProf[u.id] != theoryProfessor)
+                c += MATCHING_LAB_PROFESSOR_COST;
+        }
         for (int p = 0; p < m.P; p++) {                                              // fair workload spread
             double util = (double) profLoad[p] / m.profCap[p];
             c += util * util * 100.0;

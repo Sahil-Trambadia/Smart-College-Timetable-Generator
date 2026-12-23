@@ -18,6 +18,7 @@ A JavaFX desktop application that helps colleges build and manage weekly timetab
 - Extension periods are considered only after the normal timetable search fails. Morning extensions may run from 1:10 PM to 2:50 PM. Evening extensions are placed before the evening shift, from 11:30 AM to 1:10 PM, so evening classes do not go past 5:20 PM.
 - A professor or room cannot be scheduled for overlapping classes. Sections and batches also cannot have overlapping classes. Professor workloads are checked across the whole timetable.
 - Lab sessions for a section's batches are scheduled as a paired block, in suitable lab rooms.
+- When a theory subject has a matching lab in the same section, the scheduler strongly prefers the theory professor for that lab. A manual lab assignment overrides this preference.
 
 ## Prerequisites
 

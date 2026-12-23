@@ -27,6 +27,7 @@ final class SolverModel {
 
     static final class Unit {
         int id, sec, subj, batchNo;           // batchNo = -1 for theory
+        int linkedTheoryUnit = -1;             // matching theory unit in the same section, for lab alignment
         boolean lab, manual;
         int minutes, sessions;
         int[] cand = new int[0];              // professor indexes, best first
@@ -144,7 +145,14 @@ final class SolverModel {
             }
         }
         // One lab unit per (lab subject, batch); one paired block per lab credit.
-        for (Subject sub : labs) for (int b = 0; b < batches.size(); b++) newUnit(s, sub, b);
+        // If a matching theory subject exists in this section, keep its unit linked so the solver
+        // can favor the same professor for the lab.
+        for (Subject sub : labs) {
+            Subject theory = matchingTheorySubject(sub, semSubjects);
+            int theoryUnit = theory == null ? -1
+                    : unitIndex.getOrDefault(key(s, subjIndex.get(theory.id()), -1), -1);
+            for (int b = 0; b < batches.size(); b++) newUnit(s, sub, b, theoryUnit);
+        }
         List<Subject> occurrences = new ArrayList<>();
         for (Subject sub : labs) for (int i = 0; i < sub.credits(); i++) occurrences.add(sub);
         int t = occurrences.size();
@@ -166,11 +174,16 @@ final class SolverModel {
     }
 
     private Unit newUnit(int s, Subject sub, int batchNo) {
+        return newUnit(s, sub, batchNo, -1);
+    }
+
+    private Unit newUnit(int s, Subject sub, int batchNo, int linkedTheoryUnit) {
         Unit u = new Unit();
         u.id = unitList.size();
         u.sec = s;
         u.subj = subjIndex.get(sub.id());
         u.batchNo = batchNo;
+        u.linkedTheoryUnit = linkedTheoryUnit;
         u.lab = sub.isLab();
         u.minutes = sub.weeklyMinutes();
         u.sessions = sub.sessionsPerWeek();
@@ -179,6 +192,50 @@ final class SolverModel {
         unitList.add(u);
         unitIndex.put(key(s, u.subj, batchNo), u.id);
         return u;
+    }
+
+    /** Match a lab only to its corresponding theory subject, using normalized names or course codes. */
+    private static Subject matchingTheorySubject(Subject lab, List<Subject> semesterSubjects) {
+        String labName = normalizedSubjectName(lab.name());
+        List<Subject> nameMatches = semesterSubjects.stream()
+                .filter(s -> !s.isLab() && !labName.isEmpty() && labName.equals(normalizedSubjectName(s.name())))
+                .toList();
+        if (nameMatches.size() == 1) return nameMatches.get(0);
+
+        Set<String> labCodes = normalizedCourseCodes(lab.code(), true);
+        List<Subject> codeMatches = semesterSubjects.stream()
+                .filter(s -> !s.isLab() && !Collections.disjoint(labCodes, normalizedCourseCodes(s.code(), false)))
+                .toList();
+        return codeMatches.size() == 1 ? codeMatches.get(0) : null;
+    }
+
+    private static String normalizedSubjectName(String name) {
+        if (name == null) return "";
+        return name.toLowerCase(Locale.ROOT)
+                .replaceAll("\\b(laboratory|practical|lab|theory)\\b", " ")
+                .replaceAll("[^a-z0-9]", "");
+    }
+
+    private static Set<String> normalizedCourseCodes(String code, boolean labCode) {
+        if (code == null) return Set.of();
+        String normalized = code.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+        Set<String> keys = new HashSet<>();
+        if (normalized.isEmpty()) return keys;
+        keys.add(normalized);
+        for (String suffix : List.of("laboratory", "practical", "theory", "lab"))
+            if (normalized.endsWith(suffix) && normalized.length() > suffix.length())
+                keys.add(normalized.substring(0, normalized.length() - suffix.length()));
+        // Common lab-code styles append L (DAAL, CS301L) or insert it before the number (CSL301).
+        if (normalized.endsWith("l") && normalized.length() > 1)
+            keys.add(normalized.substring(0, normalized.length() - 1));
+        if (labCode) {
+            int digit = -1;
+            for (int i = 0; i < normalized.length(); i++)
+                if (Character.isDigit(normalized.charAt(i))) { digit = i; break; }
+            if (digit > 1 && normalized.charAt(digit - 1) == 'l')
+                keys.add(normalized.substring(0, digit - 1) + normalized.substring(digit));
+        }
+        return keys;
     }
 
     private Var newVar(int kind, int s) {
@@ -230,9 +287,24 @@ final class SolverModel {
                 if (r.isPresent()) ranked.add(new int[]{p, r.getAsInt()});
                 else if (!cfg.strictEligibility()) ranked.add(new int[]{p, UNRANKED});
             }
+            // A professor eligible for this section's matching theory subject is also a lab
+            // candidate. This lets the same-professor preference work even in strict mode when
+            // that professor did not separately rank the lab.
+            if (u.lab && u.linkedTheoryUnit >= 0) {
+                Unit theory = unitList.get(u.linkedTheoryUnit);
+                Set<Integer> existing = new HashSet<>();
+                for (int[] candidate : ranked) existing.add(candidate[0]);
+                for (int p : theory.cand) if (existing.add(p)) {
+                    int rank = data.rank(profs[p].id(), sub.id()).orElse(UNRANKED);
+                    ranked.add(new int[]{p, rank});
+                }
+            }
         }
-        // Best candidate first: preference cost (weighted by seniority) then seniority.
-        ranked.sort(Comparator.<int[]>comparingDouble(a -> prefCost(a[0], a[1]) + profs[a[0]].designation().priority() * 0.5)
+        // Search matching-theory professors first for linked labs. The final objective still
+        // includes the professor's normal preference cost and evaluates the alignment explicitly.
+        ranked.sort(Comparator.<int[]>comparingDouble(a -> prefCost(a[0], a[1])
+                        + profs[a[0]].designation().priority() * 0.5
+                        + (isLinkedTheoryCandidate(u, a[0]) ? 0 : 4000))
                 .thenComparingInt(a -> a[0]));
         u.cand = new int[ranked.size()];
         u.candCost = new double[ranked.size()];
@@ -244,6 +316,13 @@ final class SolverModel {
             issues.add("No eligible professor for " + u.label + ": nobody ranked " + sub.code() + " in their preferences"
                     + " and no manual assignment exists.");
         }
+    }
+
+    private boolean isLinkedTheoryCandidate(Unit u, int prof) {
+        if (!u.lab || u.linkedTheoryUnit < 0) return false;
+        for (int theoryProf : unitList.get(u.linkedTheoryUnit).cand)
+            if (theoryProf == prof) return true;
+        return false;
     }
 
     double prefCost(int prof, int rank) { return (rank - 1) * profWeight[prof] * 5.0; }
